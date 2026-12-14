@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS owner_recovery (
+  customer_id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL,
+  digest CHAR(64) NOT NULL UNIQUE, expires_at DATETIME NOT NULL, issued_by BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deletion_requests (
+  user_id BIGINT PRIMARY KEY, customer_id BIGINT NOT NULL,
+  requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS request_windows (
+  bucket CHAR(64) PRIMARY KEY, hits INT UNSIGNED NOT NULL, expires_at BIGINT NOT NULL,
+  INDEX (expires_at)
+);

@@ -1,0 +1,16 @@
+.env*
+.git
+.vercel
+node_modules
+/db/
+/tests/
+/scripts/
+*.sql
+*.log
+*.md
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+coverage

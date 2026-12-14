@@ -1,0 +1,13 @@
+node_modules/
+.env*
+!.env.example
+.vercel/
+*.log
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+coverage/
+db/setup_dev_db.sql
+db/seed.js

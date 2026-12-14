@@ -1,0 +1,19 @@
+{
+  "name": "autocare-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Phase 1 REST API for AutoCare Car Maintenance Center Management System",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node tests/run-isolated.cjs",
+    "test:p1": "node --test tests/phase1.api.test.js",
+    "test:p2a": "node --test tests/phase2a.advisor.test.js",
+    "test:p2b": "node --test tests/phase2b.estimate.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mysql2": "^3.12.0"
+  }
+}
