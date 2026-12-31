@@ -261,7 +261,40 @@ before(async () => {
     conn.release();
   }
 
-  const app = createApp();
+  const { fromEnvironment } = require('../src/services/engineDiagnosticsDemo');
+  const python = process.env.ENGINE_DIAGNOSTICS_TEST_PYTHON;
+  const fields = Array.from({length:14}, (_, i) => ({name:'field_'+i, unit:null}));
+  const engineDemo = python ? fromEnvironment(require('../src/config/env'), {
+    ...process.env, ENGINE_DIAGNOSTICS_DEMO: 'true', ENGINE_DIAGNOSTICS_PYTHON: python,
+  }) : {
+    load: () => ({
+      fields,
+      fixtures: [0,1].map(i => ({
+        id: 'fictional_0'+(i+1),
+        readings: Object.fromEntries(fields.map(f=>[f.name,i])),
+      })),
+    }),
+    predict: async id => id === 'fictional_01'
+      ? {classId: 0, scores: [0.9,0.1,0,0]}
+      : {classId: 1, scores: [0.1,0.9,0,0]},
+  };
+  const obdDemo = python ? fromEnvironment(require('../src/config/env'), {
+    ...process.env, ENGINE_DIAGNOSTICS_DEMO:'true', ENGINE_DIAGNOSTICS_PYTHON:python,
+  }, true) : {
+    load: () => ({
+      fields: fields.slice(0,11),
+      fixtures: [0,1].map(i => ({id:'fictional_0'+(i+1),
+        readings:Object.fromEntries(fields.slice(0,11).map(f=>[f.name,i]))})),
+    }),
+    predict: async id => {
+      const codes = ['P0000','P0562','P0113','P0102','P0403','P0404','P2562',
+        'P0234','P2015','P2009','P0107','P0069','P0089','P0406'];
+      const high = id === 'fictional_01' ? [4,5,8,9] : [2,3];
+      return {codes,scores:codes.map((_,i)=>high.includes(i)? .9 : .1)};
+    },
+  };
+  process.env.TECH_MODEL_DEMO_ENABLED = 'true';
+  const app = createApp({ engineDemo, obdDemo });
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
       baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -643,5 +676,122 @@ test('In-transaction lock recheck: stale assignment (403) and stale status (409)
     assert.equal(itemAfter[0].labor_minutes, null);
   } finally {
     lockConnB.release();
+  }
+});
+
+
+test('Engine demo is off by default and rejects hosted and non-loopback configuration', () => {
+  const { enabled } = require('../src/services/engineDiagnosticsDemo');
+  const config = { host: '127.0.0.1', db: { host: 'localhost' }, hosted: false };
+  const local = { ENGINE_DIAGNOSTICS_DEMO: 'true' };
+  assert.equal(enabled(config, {}), false);
+  assert.equal(enabled(config, local), true);
+  assert.equal(enabled({ ...config, host: '0.0.0.0' }, local), false);
+  assert.equal(enabled({ ...config, hosted: true }, local), false);
+  assert.equal(enabled({ ...config, db: {host:'example.test'} }, local), false);
+  assert.equal(enabled(config, {...local, RAILWAY_ENVIRONMENT_ID:'hosted'}), false);
+});
+
+test('Engine demo checks assignment and status, validates readings, never changes the work order', async () => {
+  const t1 = await loginAs('test_p3a_tech1');
+  const t2 = await loginAs('test_p3a_tech2');
+  const customer = await loginAs('test_p3a_cust');
+  const endpoint = id => baseUrl + '/api/v1/technician/orders/' + id + '/engine-diagnostics/demo';
+  const headers = token => ({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' });
+  const cleared = () => Promise.all([
+    pool.query('SELECT * FROM service_orders WHERE service_order_id=?', [fx.orderB]),
+    pool.query('SELECT * FROM work_logs WHERE service_order_id=?', [fx.orderB]),
+    pool.query('SELECT * FROM service_order_items WHERE service_order_id=?', [fx.orderB]),
+    pool.query('SELECT * FROM status_history WHERE service_order_id=?', [fx.orderB]),
+  ]);
+  const beforeRows = await cleared();
+  assert.equal((await fetch(endpoint(fx.orderB))).status, 401);
+  assert.equal((await fetch(endpoint(fx.orderB), {headers: headers(customer.token)})).status, 403);
+  assert.equal((await fetch(endpoint(fx.orderB), {headers: headers(t1.token)})).status, 403);
+  assert.equal((await fetch(endpoint(fx.orderWaiting), {headers: headers(t1.token)})).status, 409);
+  const form = await fetch(endpoint(fx.orderB), {headers: headers(t2.token)});
+  assert.equal(form.status, 200);
+  assert.equal(form.headers.get('cache-control'), 'no-store');
+  const spec = await form.json();
+  assert.equal(spec.fields.length, 14);
+  assert.equal(spec.fictionalOnly, true);
+  const send = readings => fetch(endpoint(fx.orderB), {
+    method:'POST', headers:headers(t2.token), body: JSON.stringify({readings}),
+  });
+  assert.equal((await send({})).status, 422);
+  assert.equal((await send({...spec.fixtures[0].readings, extra: 1})).status, 422);
+  const field = spec.fields[0].name;
+  assert.equal((await send({...spec.fixtures[0].readings, [field]: -123})).status, 422);
+  for (const [i, fixture] of spec.fixtures.entries()) {
+    const res = await send(fixture.readings);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.classId, i);
+    assert.equal(data.scores.length, 4);
+    assert.equal(data.fictionalOnly, true);
+  }
+  assert.deepEqual(await cleared(), beforeRows);
+});
+
+
+test('OBD-II emits independent code scores and rejects mismatched scans without writes', async () => {
+  const t1 = await loginAs('test_p3a_tech1');
+  const t2 = await loginAs('test_p3a_tech2');
+  const endpoint = baseUrl + '/api/v1/technician/orders/' + fx.orderB + '/obd-diagnostics/demo';
+  const headers = token => ({Authorization:'Bearer '+token,'Content-Type':'application/json'});
+  const audit = async () => JSON.stringify(await Promise.all([
+    pool.query('SELECT * FROM service_orders WHERE service_order_id=?',[fx.orderB]).then(r=>r[0]),
+    pool.query('SELECT * FROM work_logs WHERE service_order_id=?',[fx.orderB]).then(r=>r[0]),
+  ]));
+  const initial = await audit();
+  assert.equal((await fetch(endpoint,{headers:headers(t1.token)})).status,403);
+  const form = await fetch(endpoint,{headers:headers(t2.token)});
+  assert.equal(form.status,200);
+  const spec = await form.json();
+  assert.equal(spec.fields.length,11);
+  const submit = readings => fetch(endpoint,{method:'POST',headers:headers(t2.token),
+    body:JSON.stringify({readings})});
+  assert.equal((await submit({})).status,422);
+  for(const [i, fixture] of spec.fixtures.entries()){
+    const res=await submit(fixture.readings);
+    assert.equal(res.status,200);
+    const output=await res.json();
+    assert.equal(output.fictionalOnly,true);
+    assert.equal(Object.hasOwn(output,'classId'),false);
+    assert.deepEqual(output.codes.filter((_,idx)=>output.scores[idx]>.5),
+      i===0 ? ['P0403','P0404','P2015','P2009'] : ['P0113','P0102']);
+  }
+  assert.equal(await audit(),initial);
+});
+
+
+test('Hosted technician demo exposes only fictional examples without order association', async () => {
+  const technician = await loginAs('test_p3a_tech1');
+  const customer = await loginAs('test_p3a_cust');
+  const headers = token => ({Authorization:'Bearer '+token,'Content-Type':'application/json'});
+  const prefix = baseUrl + '/api/v1/technician/diagnostics-demo/';
+  assert.equal((await fetch(prefix+'engine')).status,401);
+  assert.equal((await fetch(prefix+'engine',{headers:headers(customer.token)})).status,403);
+  assert.equal((await fetch(prefix+'pasted',{headers:headers(technician.token)})).status,404);
+  for(const kind of ['engine','obd']){
+    const endpoint=prefix+kind;
+    const form=await fetch(endpoint,{headers:headers(technician.token)});
+    assert.equal(form.status,200);
+    assert.equal(form.headers.get('cache-control'),'no-store');
+    const {fields,fixtures,fictionalOnly}=await form.json();
+    assert.equal(fictionalOnly,true);
+    assert.equal(fields.length,kind==='engine'?14:11);
+    const post = body=>fetch(endpoint,{method:'POST',headers:headers(technician.token),body:JSON.stringify(body)});
+    assert.equal((await post({readings:{}})).status,422);
+    assert.equal((await post({readings:fixtures[0].readings,orderId:fx.orderA})).status,422);
+    for(const [i,f] of fixtures.entries()){
+      const res=await post({readings:f.readings});
+      assert.equal(res.status,200);
+      const result=await res.json();
+      assert.equal(result.fictionalOnly,true);
+      if(kind==='engine')assert.equal(result.classId,i);
+      else assert.deepEqual(result.codes.filter((_,idx)=>result.scores[idx]>.5),
+        i===0?['P0403','P0404','P2015','P2009']:['P0113','P0102']);
+    }
   }
 });

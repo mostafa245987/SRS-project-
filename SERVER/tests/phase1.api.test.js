@@ -235,7 +235,7 @@ test('unauthenticated requests and invalid passwords are rejected with 401', asy
   const badLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'test_p1_custA', password: 'SyntheticFixtureOnly2!' }),
+    body: JSON.stringify({ username: 'test_p1_custA', password: 'WrongPassword!' }),
   });
   assert.equal(badLogin.status, 401);
 });

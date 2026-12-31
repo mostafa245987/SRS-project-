@@ -11,10 +11,12 @@ const invoicingHandoverRoutes = require('./routes/invoicingHandoverRoutes');
 const customerJourneyRoutes = require('./routes/customerJourneyRoutes');
 const workshopOpsRoutes = require('./routes/workshopOpsRoutes');
 
-function createApp() {
+function createApp(options) {
   const app = express();
   const launch = require('./launch');
   app.use(launch.monitor);
+  // Chat is read-only, including rate limiting.
+  require('./routes/symptomChat')(app, options);
   app.use(launch.limit);
   app.use(express.json());
   app.use('/api/v1', launch.router);
@@ -33,6 +35,9 @@ function createApp() {
   app.use('/api/v1', advisorRoutes);
   app.use('/api/v1', estimateRoutes);
   app.use('/api/v1', technicianWorkRoutes);
+  require('./routes/hostedDiagnosticsDemo')(app);
+  if (options?.engineDemo) require('./routes/engineDiagnosticsDemo')(app, options.engineDemo);
+  if (options?.obdDemo) require('./routes/engineDiagnosticsDemo')(app, options.obdDemo, undefined, true);
   app.use('/api/v1', partsCompletionRoutes);
   app.use('/api/v1', invoicingHandoverRoutes);
   app.use('/api/v1', customerJourneyRoutes);

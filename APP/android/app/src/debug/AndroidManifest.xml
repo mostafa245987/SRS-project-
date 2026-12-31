@@ -4,8 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-
-    <!-- Debug-only cleartext HTTP for local development (127.0.0.1 via adb reverse).
-         Never enabled in main or release manifests. -->
+    <!-- The local AutoCare server uses plain HTTP on loopback in debug only. -->
     <application android:usesCleartextTraffic="true"/>
 </manifest>

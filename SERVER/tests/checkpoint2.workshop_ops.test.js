@@ -370,7 +370,7 @@ describe('Checkpoint 2: Workshop Operations (FR-11, FR-12, FR-16, FR-17, FR-18)'
       token: adminToken,
       body: {
         username: 'test_cp2_newtech',
-        password: 'SyntheticFixtureOnly1!',
+        password: 'NewTechPass!2026',
         fullName: 'CP2 New Tech',
         role: 'TECHNICIAN',
         email: 'test_cp2_newtech@test.local',

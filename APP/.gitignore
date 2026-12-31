@@ -46,12 +46,3 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
-.env*
-*.keystore
-*.jks
-*.p12
-*.pem
-*.key
-key.properties
-*.apk
-*.aab
